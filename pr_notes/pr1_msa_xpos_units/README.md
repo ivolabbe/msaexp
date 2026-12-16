@@ -1,8 +1,10 @@
 # Path loss: convert MSA `source_xpos` to the slit-width units of the lookup table
 
-**Merge together with the PR that rebuilds the slit loss from the telescope PSF ("bug 2").** This fix is correct
-on its own, but it removes one of two errors that partly cancel for compact sources. Alone, it over-corrects
-compact sources and stars at large |x| (see "Effect on DJA stacks").
+**Status: the geometry is correct, but the data do not yet support merging.** Alone, this fix over-corrects compact
+sources and stars at large |x|. Together with the slit-loss rebuild (PR 2) the wavelength shape is best for stars,
+but compact sources still overshoot by 9 to 13 % at |x| = 0.28 (see "Together with PR 2"). Compact sources lose
+less light at large planned |x| than either path-loss model predicts with x in the correct units. That should be
+understood before this is merged.
 
 ## Problem
 
@@ -130,6 +132,28 @@ expected for an x-only change.
   flux ratio between windows 0.18 µm apart changes by under 0.05 %.
 
 ![table x axis and models](https://raw.githubusercontent.com/ivolabbe/msaexp/pr-notes/pr_notes/pr1_msa_xpos_units/d01_pathloss_x.png)
+
+## Together with PR 2 (slit loss from the telescope PSF)
+
+χ² of the |x| cells against zero, before → PR 1 + PR 2 (PR 2 alone in brackets):
+
+| | compact | extended | stars | profsig < 0.20 px |
+|---|---|---|---|---|
+| shape (relative to F410M) | 166 → 115 (76) | 217 → 293 (144) | 22.5 → 7.1 (7.3) | 23.6 → 15.4 (13.5) |
+| level | 85 → 154 (81) | 197 → 114 (163) | 19.3 → 19.0 (16.9) | 19.1 → 24.1 (16.1) |
+
+Evidence that `source_xpos` is in pitch units:
+
+- the planned |x| of 41,595 DJA v4.6 spectra drops sharply at 0.36 to 0.38 (open-area edge 0.373 in pitch units);
+- the planned |y| drops at 0.40 to 0.42 (edge 0.435);
+- in open-area units both would run to 0.5;
+- the STScI MOS path-loss reference loses half the light at x = 0.373.
+
+So the units are right. Yet extended sources become flatter with them, while compact sources lose less light at
+large planned |x| than the path-loss models predict. The candidates are the actual positions against the planned
+ones, and the source profile assumed across the slit.
+
+![PR 1 + PR 2](https://raw.githubusercontent.com/ivolabbe/msaexp/pr-notes/pr_notes/pr2_slit_loss_psf/harness_pr12.png)
 
 ## Not validated / what could still change
 
