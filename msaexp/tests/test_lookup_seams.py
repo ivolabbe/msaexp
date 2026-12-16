@@ -78,6 +78,8 @@ def test_lookup_prf_default_versions(monkeypatch):
             self.psf_file = psf_file
 
     monkeypatch.setattr(slit_combine.msautils, "LookupTablePSF", FileName)
+    # set_lookup_prf sets the module global; restore it after the test
+    monkeypatch.setattr(slit_combine, "LOOKUP_PRF", slit_combine.LOOKUP_PRF)
 
     prf = slit_combine.set_lookup_prf()
     assert prf.psf_file == "nirspec_merged_s200a1_exp_psf_lookup_002.fits"
