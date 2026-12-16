@@ -697,6 +697,13 @@ class SlitGroup:
             Internal barshadow correction type
                 - ``flat``: monochromatic `~msaexp.utils.get_prism_bar_correction`
                 - ``wave``: wave-dependent `~msaexp.utils.get_prism_wave_bar_correction`
+                - ``psf``: no uniform-light map on the source.  The science
+                  pixels are left uncorrected and the path loss gets the
+                  point-source y throughput of `~msaexp.bar_psf.bar_throughput`
+                  at ``source_ypos`` and the fitted profile width.  The
+                  uniform map (``wave`` with ``undo_barshadow=2``, else the
+                  pipeline map) still scales the sky model and sets the
+                  ``min_bar`` mask.
 
         fix_prism_norm : bool
             Apply prism normalization correction with
@@ -1929,6 +1936,12 @@ class SlitGroup:
         if self.meta["undo_barshadow"] == 2:
             self.apply_spline_bar_correction()
             self.meta["undo_barshadow"] = False
+
+        if (self.meta["bar_corr_mode"] == "psf") & (not self.IS_FIXED_SLIT):
+            # Point-source bar shadow: ``data`` returns (sci - sky) * bar, so
+            # the uniform map scales only the sky and the source pixels are
+            # uncorrected; the y loss goes into the path loss
+            self.meta["undo_barshadow"] = True
 
         if self.meta["min_bar"] is not None:
             self.mask &= self.bar > self.meta["min_bar"]
@@ -3536,6 +3549,45 @@ class SlitGroup:
         fig.tight_layout(pad=1)
         return fig
 
+    def bar_psf_throughput(self, i, sigma=0.0):
+        """
+        Point-source y throughput of exposure ``i`` for ``bar_corr_mode="psf"``
+
+        Parameters
+        ----------
+        i : int
+            Exposure index
+
+        sigma : float
+            Fitted profile width, pixels (exponential half-light width as in
+            `~msaexp.utils.LookupTablePSF`)
+
+        Returns
+        -------
+        ty : array-like
+            `~msaexp.bar_psf.bar_throughput` at ``source_ypos`` of the slit,
+            relative to the same source at the shutter center, on
+            ``self.wave[i, :]``.  Ones if ``source_ypos`` is not defined.
+        """
+        from .bar_psf import bar_throughput, SHUTTER_OPEN_Y, SHUTTER_PITCH_Y
+
+        ypos = self.slits[i].source_ypos
+        if (ypos is None) or (not np.isfinite(ypos)):
+            msg = f" bar_psf_throughput: {self.files[i]} no source_ypos"
+            utils.log_comment(utils.LOGFILE, msg, verbose=VERBOSE_LOG)
+            return np.ones_like(self.wave[i, :])
+
+        if np.abs(ypos) > 0.5 * SHUTTER_OPEN_Y / SHUTTER_PITCH_Y:
+            msg = (
+                f"! bar_psf_throughput: {self.files[i]} source_ypos = "
+                f"{ypos:.3f} is behind the bar"
+            )
+            utils.log_comment(utils.LOGFILE, msg, verbose=True)
+
+        return bar_throughput(
+            self.wave[i, :], np.clip(ypos, -0.5, 0.5), sigma=sigma
+        )
+
     def get_flat_diff_arrays(
         self, apply_mask=True, fit=None, with_pathloss=False, float_dtype=float
     ):
@@ -3695,6 +3747,21 @@ class SlitGroup:
                 else:
                     # print('WithOUT PRF pathloss')
                     path_i = np.ones_like(self.sci[i, :])
+
+                if (
+                    with_pathloss
+                    & (self.meta["bar_corr_mode"] == "psf")
+                    & (not self.IS_FIXED_SLIT)
+                ):
+                    # Point-source y throughput in the shutter, see
+                    # `msaexp.bar_psf`
+                    path_i = path_i * self.bar_psf_throughput(
+                        i, sigma=0.0 if fit is None else fit[exp]["sigma"]
+                    )
+                    header[f"YPOS{i}"] = (
+                        self.slits[i].source_ypos,
+                        f"source_ypos of group {exp}",
+                    )
 
                 flat_pathloss.append(path_i)
 
