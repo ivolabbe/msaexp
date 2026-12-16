@@ -4354,6 +4354,7 @@ class LookupTablePSF:
     def __init__(
         self,
         psf_file="nirspec_merged_s200a1_exp_psf_lookup_002.fits",
+        slit_loss="psf",
         **kwargs,
     ):
         """
@@ -4364,6 +4365,12 @@ class LookupTablePSF:
 
         Parameters
         ----------
+        slit_loss : "psf", "table"
+            Path loss across the slit: ``"psf"`` computes it from the
+            telescope PSF at the slit (`msaexp.slit_loss`); ``"table"`` uses
+            the ``LOSS`` extension of ``psf_file`` (built from the detector
+            profile).
+
         psf_file : str, 'nirspec_prism_clear_exp_psf_lookup.fits'
             Which PSF table to use.  ``nirspec_exp_psf_lookup.fits`` assumes an
             exponential profile where the width parameter is the half-light radius.
@@ -4420,8 +4427,16 @@ class LookupTablePSF:
         self.psf_file_path = None
 
         self.psf_data = None
+        self.slit_loss_model = "table"
 
         self.read_data()
+
+        # Slit loss from the telescope PSF at the slit rather than from the
+        # detector-plane profile of the table, see `msaexp.slit_loss`
+        if (slit_loss == "psf") & (self.psf_data is not None):
+            from ..slit_loss import use_psf_slit_loss
+
+            use_psf_slit_loss(self)
 
         self.slit_yi = None
         self.slit_wavei = None

@@ -187,6 +187,12 @@ def split_visit_groups(
 LOOKUP_PRF = None
 LOOKUP_PRF_ORDER = 1
 
+# The x axis of the S200A1 lookup-table path loss is in units of the 0.2" slit width
+# (x_offset = +/-0.5 at the slit edges), while ``source_xpos`` of an MSA slitlet is in
+# units of the 0.268" shutter pitch (the 0.2" open area ends at +/-0.373).  Multiply
+# MSA positions by the pitch / open width before evaluating the path loss.
+MSA_XPOS_TO_SLIT_WIDTH = 0.268 / 0.200
+
 
 def slit_prf_fraction(
     wave,
@@ -3675,10 +3681,14 @@ class SlitGroup:
                     # )
                     # path_i /= path_0
 
+                    x_offset = self.slits[i].source_xpos
+                    if not self.IS_FIXED_SLIT:
+                        x_offset = x_offset * MSA_XPOS_TO_SLIT_WIDTH
+
                     path_i = self.lookup_prf.path_loss(
                         self.wave[i, :],
                         sigma=fit[exp]["sigma"],
-                        x_offset=self.slits[i].source_xpos,
+                        x_offset=x_offset,
                         order=LOOKUP_PRF_ORDER,
                     )
 
