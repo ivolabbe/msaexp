@@ -77,8 +77,9 @@ def test_psf_mode_leaves_source_pixels_uncorrected(prf):
 def test_psf_mode_pathloss_includes_y_throughput(prf, ypos):
     """
     The path loss of ``bar_corr_mode="psf"`` is the x path loss of the lookup
-    table times `msaexp.bar_psf.bar_throughput` at ``source_ypos`` and the
-    fitted profile width
+    table times `msaexp.bar_psf.bar_throughput` at the fitted trace position
+    in the shutter (`SlitGroup.trace_shutter_ypos`) and the fitted profile
+    width
     """
     from .. import bar_psf
 
@@ -109,12 +110,71 @@ def test_psf_mode_pathloss_includes_y_throughput(prf, ypos):
             x_offset=obj.slits[i].source_xpos * xscale,
             order=slit_combine.LOOKUP_PRF_ORDER,
         )
-        ty = bar_psf.bar_throughput(wave[sel], ypos, sigma=sigma)
+        ty = bar_psf.bar_throughput(
+            wave[sel], obj.trace_shutter_ypos(i), sigma=sigma
+        )
         assert np.allclose(path[sel], tx * ty, rtol=1.0e-6)
         y_loss[sel] = path[sel] / tx
 
-    # a compact source at |y| = 0.3 loses several per cent at 4-5 microns
-    assert np.nanmedian(y_loss[ok & (wave > 4.0)]) < 0.95
+    # the source sits at y = -0.11 to -0.16: a little light is lost at 4-5 um
+    assert 0.9 < np.nanmedian(y_loss[ok & (wave > 4.0)]) < 1.0
+
+
+def test_psf_mode_uses_fitted_trace_position(prf):
+    """
+    ``Ty`` is evaluated where the fitted trace sits in the shutter, not at the
+    planned ``source_ypos``.  The source of the test data sits at y = -0.11 to
+    -0.16; the planned position is set to 0.3, where ``Ty`` is several per
+    cent lower at 4-5 microns.  Moving the fitted trace by one pixel moves the
+    position by the pixel scale of the bar map's coordinate.
+    """
+    from .. import bar_psf
+
+    obj = _slit_group("psf", 0.3, prf)
+    obj.fit_all_traces(niter=1)
+    tab = obj.get_flat_diff_arrays(fit=obj.fit, with_pathloss=True)
+    wave = np.asarray(tab["wave"])
+    path = np.asarray(tab["pathloss"])
+    expi = np.asarray(tab["exposure_index"])
+    red = np.isfinite(wave) & np.isfinite(path) & (wave > 4.0) & (wave < 5.0)
+    assert red.sum() > 50
+
+    xscale = getattr(slit_combine, "MSA_XPOS_TO_SLIT_WIDTH", 1.0)
+    for i in np.unique(expi[red]):
+        sel = red & (expi == i)
+        exp = [e for e in obj.fit if obj.unp[e][i]][0]
+        sigma = obj.fit[exp]["sigma"]
+        tx = prf.path_loss(
+            wave[sel],
+            sigma=sigma,
+            x_offset=obj.slits[i].source_xpos * xscale,
+            order=slit_combine.LOOKUP_PRF_ORDER,
+        )
+        ty_applied = np.nanmedian(path[sel] / tx)
+        ty_planned = np.nanmedian(
+            bar_psf.bar_throughput(wave[sel], 0.3, sigma=sigma)
+        )
+        # the planned position would lose > 2 % more than what is applied
+        assert ty_applied > ty_planned + 0.02
+
+    # moving the trace by +1 pixel moves the position by the local pixel
+    # scale of the bar map's coordinate
+    i = 0
+    y0 = obj.trace_shutter_ypos(i)
+
+    # measured also where the trace pixels are masked (next to a bar)
+    keep = obj.mask[i, :].copy()
+    obj.mask[i, :] = False
+    assert np.isclose(obj.trace_shutter_ypos(i), y0)
+    obj.mask[i, :] = keep
+
+    ysh = obj.fixed_yshutter[i, :].reshape(obj.sh)
+    per_pixel = np.nanmedian(np.diff(ysh, axis=0))
+    obj.trace_coeffs[i] = obj.trace_coeffs[i] + np.array(
+        [0.0] * (len(obj.trace_coeffs[i]) - 1) + [1.0]
+    )
+    y1 = obj.trace_shutter_ypos(i)
+    assert np.isclose(y1 - y0, per_pixel, atol=0.01)
 
 
 def test_bar_throughput_against_2d_airy():

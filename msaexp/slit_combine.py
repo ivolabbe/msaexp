@@ -3549,6 +3549,57 @@ class SlitGroup:
         fig.tight_layout(pad=1)
         return fig
 
+    def trace_shutter_ypos(self, i):
+        """
+        Position of the fitted trace of exposure ``i`` in its shutter
+
+        Parameters
+        ----------
+        i : int
+            Exposure index
+
+        Returns
+        -------
+        ypos : float
+            ``fixed_yshutter`` (the coordinate of the bar map, shutter
+            centers at integers; here without its mask) at the trace (``base_coeffs`` plus the
+            fitted ``trace_coeffs``), median over the columns, minus the
+            nearest integer.  NaN if it cannot be measured.
+        """
+        # ``fixed_yshutter`` without the mask: the trace may cross masked
+        # pixels next to a bar
+        ysh = (
+            self.slit_frame_y[i, :] / self.slit_shutter_scale
+            + self.meta["shutter_offset"]
+        ) / 5.0
+        ysh = ysh.reshape(self.sh)
+        ypix = self.ypix[i, :].reshape(self.sh)
+        xi = (self.xtr[i, :] - self.sh[1] / 2) / self.sh[1]
+        ytr = np.polyval(self.base_coeffs[i], xi)
+        ytr += np.polyval(self.trace_coeffs[i], xi)
+
+        values = []
+        for c in range(self.sh[1]):
+            ok = np.isfinite(ysh[:, c]) & np.isfinite(ypix[:, c])
+            if (ok.sum() < 2) | (~np.isfinite(ytr[c])):
+                continue
+            so = np.argsort(ypix[ok, c])
+            values.append(
+                np.interp(
+                    ytr[c],
+                    ypix[ok, c][so],
+                    ysh[ok, c][so],
+                    left=np.nan,
+                    right=np.nan,
+                )
+            )
+
+        if np.isfinite(values).sum() == 0:
+            return np.nan
+
+        ysh_trace = np.nanmedian(values)
+        return ysh_trace - np.round(ysh_trace)
+
     def bar_psf_throughput(self, i, sigma=0.0):
         """
         Point-source y throughput of exposure ``i`` for ``bar_corr_mode="psf"``
@@ -3565,9 +3616,11 @@ class SlitGroup:
         Returns
         -------
         ty : array-like
-            `~msaexp.bar_psf.bar_throughput` at ``source_ypos`` of the slit,
-            relative to the same source at the shutter center, on
-            ``self.wave[i, :]``.  Ones if ``source_ypos`` is not defined.
+            `~msaexp.bar_psf.bar_throughput` at the position of the fitted
+            trace in the shutter (`trace_shutter_ypos`; ``source_ypos`` of
+            the slit if that cannot be measured), relative to the same source
+            at the shutter center, on ``self.wave[i, :]``.  Ones if
+            ``source_ypos`` is not defined.
         """
         from .bar_psf import bar_throughput, SHUTTER_OPEN_Y, SHUTTER_PITCH_Y
 
@@ -3576,6 +3629,16 @@ class SlitGroup:
             msg = f" bar_psf_throughput: {self.files[i]} no source_ypos"
             utils.log_comment(utils.LOGFILE, msg, verbose=VERBOSE_LOG)
             return np.ones_like(self.wave[i, :])
+
+        # Where the fitted trace sits in the shutter, in the bar map's frame
+        yfit = self.trace_shutter_ypos(i)
+        if np.isfinite(yfit):
+            msg = (
+                f" bar_psf_throughput: {self.files[i]} source_ypos "
+                f"{ypos:.3f}, fitted trace {yfit:.3f}"
+            )
+            utils.log_comment(utils.LOGFILE, msg, verbose=VERBOSE_LOG)
+            ypos = yfit
 
         if np.abs(ypos) > 0.5 * SHUTTER_OPEN_Y / SHUTTER_PITCH_Y:
             msg = (
@@ -3762,6 +3825,12 @@ class SlitGroup:
                         self.slits[i].source_ypos,
                         f"source_ypos of group {exp}",
                     )
+                    yfit = self.trace_shutter_ypos(i)
+                    if np.isfinite(yfit):
+                        header[f"YFIT{i}"] = (
+                            yfit,
+                            f"fitted trace y in shutter, group {exp}",
+                        )
 
                 flat_pathloss.append(path_i)
 
