@@ -187,6 +187,12 @@ def split_visit_groups(
 LOOKUP_PRF = None
 LOOKUP_PRF_ORDER = 1
 
+# The x axis of the S200A1 lookup-table path loss is in units of the 0.2" slit width
+# (x_offset = +/-0.5 at the slit edges), while ``source_xpos`` of an MSA slitlet is in
+# units of the 0.268" shutter pitch (the 0.2" open area ends at +/-0.373).  Multiply
+# MSA positions by the pitch / open width before evaluating the path loss.
+MSA_XPOS_TO_SLIT_WIDTH = 0.268 / 0.200
+
 
 def slit_prf_fraction(
     wave,
@@ -3727,10 +3733,14 @@ class SlitGroup:
                     # )
                     # path_i /= path_0
 
+                    x_offset = self.slits[i].source_xpos
+                    if not self.IS_FIXED_SLIT:
+                        x_offset = x_offset * MSA_XPOS_TO_SLIT_WIDTH
+
                     path_i = self.lookup_prf.path_loss(
                         self.wave[i, :],
                         sigma=fit[exp]["sigma"],
-                        x_offset=self.slits[i].source_xpos,
+                        x_offset=x_offset,
                         order=LOOKUP_PRF_ORDER,
                     )
 
@@ -5405,7 +5415,7 @@ def set_lookup_prf(
     grating="PRISM",
     filter="CLEAR",
     fixed_slit="S200A1",
-    version="001",
+    version=None,
     lookup_prf_type="merged",
     force_m_gratings=True,
     prism_merged=False,
@@ -5431,8 +5441,10 @@ def set_lookup_prf(
     fixed_slit : "S200A1", "S1600A1"
         Slit type.  Will use "S200A1" for MSA observations
 
-    version : str
-        Version string
+    version : str, None
+        Version string.  If None, "002" for the merged tables (cross-faded
+        where the gratings overlap, see `msaexp.utils.lookup_merge`) and
+        "001" for the per-grating tables.
 
     lookup_prf_type : str
         - ``"merged"``: use the grating-merged file
@@ -5471,6 +5483,9 @@ def set_lookup_prf(
             fixed_slit = "s200a1"
     else:
         key = f"{grating}_{filter}".lower()
+
+    if version is None:
+        version = "002" if lookup_prf_type == "merged" else "001"
 
     if psf_file is None:
         psf_file = (
@@ -5541,7 +5556,7 @@ def extract_spectra(
     get_background=False,
     make_2d_plots=True,
     lookup_prf_type="merged",
-    lookup_prf_version="001",
+    lookup_prf_version=None,
     include_full_pixtab=["PRISM"],
     plot_kws={},
     protect_exception=True,
