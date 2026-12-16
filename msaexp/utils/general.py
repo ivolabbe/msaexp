@@ -4353,7 +4353,7 @@ def available_lookup_psf_files():
 class LookupTablePSF:
     def __init__(
         self,
-        psf_file="nirspec_merged_s200a1_exp_psf_lookup_001.fits",
+        psf_file="nirspec_merged_s200a1_exp_psf_lookup_002.fits",
         **kwargs,
     ):
         """
