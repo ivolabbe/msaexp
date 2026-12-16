@@ -101,10 +101,12 @@ def test_psf_mode_pathloss_includes_y_throughput(prf, ypos):
     for i in np.unique(expi[ok]):
         sel = ok & (expi == i)
         sigma = obj.fit[exp_of_index[i]]["sigma"]
+        # MSA x in slit-width units where slit_combine converts it
+        xscale = getattr(slit_combine, "MSA_XPOS_TO_SLIT_WIDTH", 1.0)
         tx = prf.path_loss(
             wave[sel],
             sigma=sigma,
-            x_offset=obj.slits[i].source_xpos,
+            x_offset=obj.slits[i].source_xpos * xscale,
             order=slit_combine.LOOKUP_PRF_ORDER,
         )
         ty = bar_psf.bar_throughput(wave[sel], ypos, sigma=sigma)
