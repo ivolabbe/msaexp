@@ -5348,7 +5348,7 @@ def set_lookup_prf(
     grating="PRISM",
     filter="CLEAR",
     fixed_slit="S200A1",
-    version="001",
+    version=None,
     lookup_prf_type="merged",
     force_m_gratings=True,
     prism_merged=False,
@@ -5374,8 +5374,10 @@ def set_lookup_prf(
     fixed_slit : "S200A1", "S1600A1"
         Slit type.  Will use "S200A1" for MSA observations
 
-    version : str
-        Version string
+    version : str, None
+        Version string.  If None, "002" for the merged tables (cross-faded
+        where the gratings overlap, see `msaexp.utils.lookup_merge`) and
+        "001" for the per-grating tables.
 
     lookup_prf_type : str
         - ``"merged"``: use the grating-merged file
@@ -5414,6 +5416,9 @@ def set_lookup_prf(
             fixed_slit = "s200a1"
     else:
         key = f"{grating}_{filter}".lower()
+
+    if version is None:
+        version = "002" if lookup_prf_type == "merged" else "001"
 
     if psf_file is None:
         psf_file = (
@@ -5484,7 +5489,7 @@ def extract_spectra(
     get_background=False,
     make_2d_plots=True,
     lookup_prf_type="merged",
-    lookup_prf_version="001",
+    lookup_prf_version=None,
     include_full_pixtab=["PRISM"],
     plot_kws={},
     protect_exception=True,
