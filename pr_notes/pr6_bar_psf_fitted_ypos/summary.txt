@@ -1,0 +1,38 @@
+Ty at the planned y (water a2c3931) against Ty at the fitted trace (fix/bar-psf-fitted-ypos), one scale factor each to the imaging (scripts/fitted_ypos_compare.py, 2026-12-17)
+
+uncover-a2744-20698 (z = 2.41732)
+   y per exposure group, planned -> fitted: -0.306 -> -0.303, -0.318 -> -0.336, -0.294 -> -0.270, -0.306 -> -0.303, -0.318 -> -0.336, -0.294 -> -0.270, -0.306 -> -0.303, -0.318 -> -0.336, -0.294 -> -0.270
+   before: scale 1.304, imaging residual rms 10.4 %, tilt +4.3 %/um; index of the paper -0.135 +- 0.019, PL-normalized -0.154 +- 0.017
+   after : scale 1.303, imaging residual rms 10.5 %, tilt +4.4 %/um; index of the paper -0.135 +- 0.019, PL-normalized -0.140 +- 0.017
+   change of the index: +0.000
+   after / before at 1.0 um (after scaling): 1.000
+   after / before at 2.0 um (after scaling): 1.001
+   after / before at 3.0 um (after scaling): 1.004
+   after / before at 4.0 um (after scaling): 0.996
+   after / before at 4.5 um (after scaling): 0.999
+   after / before at 5.0 um (after scaling): 0.998
+
+wide-egs-2974 (z = 2.3231)
+   y per exposure group, planned -> fitted: +0.070 -> -0.114, +0.060 -> -0.145, +0.081 -> -0.082
+   before: scale 1.042, imaging residual rms 5.9 %, tilt -3.3 %/um; index of the paper -0.351 +- 0.051, PL-normalized -0.312 +- 0.045
+   after : scale 1.039, imaging residual rms 6.0 %, tilt -3.4 %/um; index of the paper -0.351 +- 0.051, PL-normalized -0.313 +- 0.045
+   change of the index: -0.000
+   after / before at 1.0 um (after scaling): 0.999
+   after / before at 2.0 um (after scaling): 1.000
+   after / before at 3.0 um (after scaling): 1.001
+   after / before at 4.0 um (after scaling): 1.004
+   after / before at 4.5 um (after scaling): 1.002
+   after / before at 5.0 um (after scaling): 1.001
+
+capers-udsp1-23216 (z = 2.2957)
+   y per exposure group, planned -> fitted: +0.478 -> +0.462, +0.482 -> +0.446, +0.474 -> +0.478
+   before: scale 0.974, imaging residual rms 12.5 %, tilt -11.3 %/um; index of the paper -0.252 +- 0.041, PL-normalized -0.227 +- 0.035
+   after : scale 0.999, imaging residual rms 13.4 %, tilt -12.3 %/um; index of the paper -0.280 +- 0.038, PL-normalized -0.251 +- 0.032
+   change of the index: -0.027
+   after / before at 1.0 um (after scaling): 1.128
+   after / before at 2.0 um (after scaling): 0.970
+   after / before at 3.0 um (after scaling): 1.003
+   after / before at 4.0 um (after scaling): 0.999
+   after / before at 4.5 um (after scaling): 0.993
+   after / before at 5.0 um (after scaling): 0.997
+
