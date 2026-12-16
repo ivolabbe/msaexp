@@ -1,8 +1,8 @@
 # Bar shadow: a point-source y term (`bar_corr_mode="psf"`), the uniform map for the sky only
 
 **A new, optional mode. The default (`bar_corr_mode="wave"`) is unchanged.** On DJA stacks the new mode makes
-stars flat against y but makes galaxies of every size less flat (see "Effect on DJA stacks"), so it is not proposed
-as the default.
+stars flat against y. With the boost model calibrated on re-extractions, it makes galaxies of every size less flat
+(see "Effect on DJA stacks"), so it is not proposed as the default.
 
 ## Problem
 
@@ -171,11 +171,25 @@ The table gives, per source and `source_ypos`:
 | 23216 visit 1 (+0.27 to +0.28) | | | −0.279 → −0.276 (−0.276) | 3.56 / 15.0 → 1.61 / 10.7 |
 | 23216 visit 2 (+0.47 to +0.48) | | | −0.237 → −0.236 (−0.213) | 13.8 / 120 → 4.7 / 36 |
 
-- **20698.** The wander of the bar correction disappears. The index moves next to two independent reductions:
-  the STScI pipeline gives −0.142 and CAMPFIRE −0.149. The applied 1 / Ty is 1.05 (1 µm) to 1.16 (4.6 µm).
-  Spectrum over imaging, F150W to F480M:
+- **20698.** The wander of the bar correction disappears (figure below). The index moves next to two independent
+  reductions: the STScI pipeline gives −0.142 and CAMPFIRE −0.149. The PL-normalized index moves from −0.206 to
+  −0.140 (no correction −0.126). Spectrum over imaging, F150W to F480M:
   - default: 0.75, 0.96, 0.99, 0.83, 0.78, 0.70, 0.66, 0.62;
   - PR 5: 0.64, 0.79, 0.74, 0.72, 0.64, 0.57, 0.55, 0.55.
+
+  ![20698 correction along the trace](https://raw.githubusercontent.com/ivolabbe/msaexp/pr-notes/pr_notes/pr5_bar_shadow_point_sources/fig_pr5_trace_20698.png)
+
+  *Top: the correction each mode applies (spectrum over the run without correction, 0.06 µm bins). Bottom: their
+  ratio. Gray bands: the water-index windows.*
+
+  - **Before.** The default's correction wanders between 1.19 and 1.52 (rms 5.32 %, range 21.5 % about a quadratic,
+    1.0 to 5.2 µm). It follows msaexp's map 1 / bar along the trace, weighted as the extraction weights pixels
+    (ivm: profile² / var, var ∝ 1 / bar²), with correlation 0.95. The moving-mask study found the same and showed
+    that no mask variant removes it.
+  - **After.** PR 5's correction has rms 0.79 % and range 3.1 %. It follows the 1 / Ty model at the fitted width
+    (0.125 px) to +0.64 % mean and 0.71 % rms, from 1.05 at 1 µm to 1.19 at 5.2 µm. The two runs also differ in their
+    `min_bar` mask.
+  - **Index windows.** The red-over-blue window ratio rises by 7.44 % against the default.
 - **23216.** Visit 2 / visit 1 at 1.5, 2.5, 3.5, 4.5 µm:
   - default: 0.33, 0.26, 0.40, 0.56;
   - PR 5: 0.94, 0.67, 0.88, 1.09;
@@ -189,47 +203,70 @@ The table gives, per source and `source_ypos`:
 
 ## Effect on DJA stacks (x, y, wavelength, compactness)
 
-The emulation applies, per spectrum, F = 1 / (msaexp's profile-weighted map boost × Ty at its planned y and profile
-width) to the DJA v4.6 spectrum-over-imaging values. It covers 41,595 spectra and is run with water project
-`scripts/msaexp_pr_harness.py`. The emulation does not include the trace, profile and mask changes of a real
-re-extraction, which for 20698 add a +7 % window change.
+The emulation applies, per spectrum, F = 1 / (boost × Ty) to the DJA v4.6 spectrum-over-imaging values. Here
+boost is the map boost DJA applied at the spectrum's planned y, and Ty is taken at its planned y and profile width.
+It covers 41,595 spectra and is run with water project `scripts/msaexp_pr_harness.py`. It does not include the
+trace, profile and mask changes of a real re-extraction, which for 20698 add a +7 % window change.
 
-![stacks before, after and difference](https://raw.githubusercontent.com/ivolabbe/msaexp/pr-notes/pr_notes/pr5_bar_shadow_point_sources/fig_pr5_stacks.png)
+**The boost cannot be computed exactly from the planned position, so three models bracket it:**
 
-![harness](https://raw.githubusercontent.com/ivolabbe/msaexp/pr-notes/pr_notes/pr5_bar_shadow_point_sources/harness_pr5_ybar.png)
+| boost model | how it is built | mean model / measured, 20698 (y −0.31) | 23216 visit 1 (y +0.28) | 2974 (y +0.07) |
+|---|---|---|---|---|
+| profile² | profile²-weighted mean of 1 / bar (as in the DJA audit) | −0.5 % | −2.0 % | −3.8 % |
+| ivm | weighted as the extraction weights pixels: Σ P² B / Σ P² B², pixel-integrated, 3 nods, 8 sub-pixel phases, B > 0.4, \|yslit\| ≤ 3 px | −10.2 % | −7.8 % | −3.7 % |
+| calibrated (central case) | ivm with ln(boost) scaled by k = 1.31 | | | |
 
-**Flatness against y** (χ² of the y-map cells against zero, before → after):
+- **The calibration.** k is fitted to the measured default / no-correction ratio of the re-extractions, relative to
+  2974 near the center: k = 1.32 for 20698 and 1.28 for 23216 visit 1. In profile² terms the same data give
+  k = 0.87.
+- **Neither smooth model reproduces the wander along the trace** (rms 5.4 to 5.6 % against the measured ratio).
 
-| sample | χ² before → after | cells |
-|---|---|---|
-| stars | 116 → 27 | 41 |
-| profsig < 0.20 px | 131 → 279 | 72 |
-| compact (< 0.35 px) | 314 → 997 | 131 |
-| extended (≥ 0.35 px) | 479 → 1145 | 136 |
+![stacks before, after and difference](https://raw.githubusercontent.com/ivolabbe/msaexp/pr-notes/pr_notes/pr5_bar_shadow_point_sources/fig_pr5_stacks_pr5_ybar_cal.png)
 
-**Cells at y = −0.3 / +0.3**, F277W (ln ratio relative to centered, before → after):
+*Calibrated boost. Open: before (DJA as reduced); filled: after; bottom: after − before.*
+
+![harness](https://raw.githubusercontent.com/ivolabbe/msaexp/pr-notes/pr_notes/pr5_bar_shadow_point_sources/harness_pr5_ybar_cal.png)
+
+**Flatness against y** (χ² of the y-map cells against zero, before → after, for the three boost models):
+
+| sample | cells | before | calibrated | ivm | profile² |
+|---|---|---|---|---|---|
+| stars | 41 | 116 | 30 | 49 | 27 |
+| profsig < 0.20 px | 72 | 131 | 233 | 155 | 279 |
+| compact (< 0.35 px) | 131 | 314 | 705 | 311 | 997 |
+| extended (≥ 0.35 px) | 136 | 479 | 835 | 286 | 1145 |
+
+**Cells at y = −0.3 / +0.3**, F277W (ln ratio relative to centered, before → after, calibrated boost):
 
 | sample | before | after |
 |---|---|---|
-| stars | +31 / +22 | +6 / +12 |
-| profsig < 0.20 px | −19 / +4 | −41 / −8 |
-| compact | −6 / −4 | −20 / −11 |
-| extended | −8 / −9 | −17 / −12 |
+| stars | +31 / +22 | +11 / +13 |
+| profsig < 0.20 px | −19 / +4 | −37 / −5 |
+| compact | −6 / −4 | −18 / −8 |
+| extended | −8 / −9 | −14 / −9 |
 
 The |x| map is unchanged.
 
 **Reading.**
 
-- **Stars are fixed.** χ² per cell drops from 2.8 to 0.66: point sources follow the model.
-- **Galaxies get worse, even the most compact.** All sizes become less flat by factors 2 to 3, including profsig
-  < 0.20 px. Next to the bars they lose more than the PSF convolved with their fitted profile predicts. In the
-  default, the uniform map partly made up for that extra loss. Its origin is open: source structure beyond the
-  fitted exponential, position errors, or the extraction.
-- **The lower-minus-upper asymmetry is in no model.** For compact sources at F444W it is −16 % before and −22 % after.
-  `Ty` is symmetric, so the PR leaves it unexplained. The change comes from the y distribution inside the two
-  bins.
-- **Window slopes at the LRD positions change by under 0.3 %** in the emulation (compact, relative to F410M):
-  20698 −2.75 → −2.67 %, 23216 +1.48 → +1.23 %.
+- **Stars are fixed with every boost model.** χ² per cell drops from 2.8 to 0.74 (calibrated), between 0.66 and
+  1.2 for the other two models.
+- **Galaxies get worse with the calibrated and profile² boosts, even the most compact.**
+  - With the calibrated boost, compact and extended sources become less flat by factors 1.7 to 2.2, including
+    profsig < 0.20 px.
+  - Next to the bars they lose more than the PSF convolved with their fitted profile predicts. In the default, the
+    uniform map partly made up for that extra loss.
+  - Only the uncalibrated ivm boost, which falls 8 to 10 % short of the measured boost, leaves galaxies as flat as
+    before.
+  - The boost models use the PSF width only. A galaxy's boost may depend on its own profile, and the calibration
+    rests on two compact sources (0.12 to 0.16 px).
+  - The origin of the extra loss is open: source structure beyond the fitted exponential, position errors, or the
+    extraction.
+- **The lower-minus-upper asymmetry is in no model.** For compact sources at F444W it is −16 % before and −22 %
+  after (calibrated). `Ty` is symmetric, so the PR leaves it unexplained. The change comes from the y distribution
+  inside the two bins.
+- **Window slopes at the LRD positions change by under 0.6 %** in the emulation (compact, relative to F410M,
+  calibrated): 20698 −2.75 → −2.19 %, 23216 +1.48 → +1.64 %.
 
 ## Not validated / what could still change
 
@@ -240,8 +277,13 @@ The |x| map is unchanged.
   - The same model predicts a default boost of only 1.05 to 1.11 where the slitlets measure 1.25 to 1.44, so it was
     not used.
   - Real star slitlets next to the bars were not re-extracted.
-- **Galaxies.** The mode is right for point sources and wrong on average for galaxies of every fitted size. Which
-  class a given compact source (for example an LRD) belongs to is not decided by its profile width.
+- **Galaxies.** The mode is right for point sources. For galaxies the stack result depends on the boost the default
+  applied, which the planned position does not fix:
+  - with the calibrated boost, galaxies of every fitted size get worse;
+  - with the weakest model, they stay as flat as before.
+
+  Which class a given compact source (for example an LRD) belongs to is not decided by its profile width. Real
+  re-extractions of galaxies and stars next to the bars would settle it.
 - **Variances.** As with `undo_barshadow=True`, the variances stay in bar-corrected units while the data are
   uncorrected. Errors near a bar are therefore conservative, and the weights favor pixels away from the bar.
   Exposures boosted by 1 / Ty keep their weight. This is unchanged here.
