@@ -638,6 +638,7 @@ class SlitGroup:
         weight_type="ivm",
         reference_exposure="auto",
         lookup_prf=None,
+        stsci_pathloss="0010",
         **kwargs,
     ):
         """
@@ -693,6 +694,15 @@ class SlitGroup:
         min_bar : float
             Minimum acceptable value of the BarShadow reference
 
+        stsci_pathloss : str, None
+            With ``bar_corr_mode="psf"``, take the point-source path loss from
+            this CRDS ``PATHLOSS`` table (version or file, see
+            `msaexp.stsci_pathloss`): ``PS(lambda, y, x) / PS(lambda, 0, 0)``
+            at ``source_xpos`` and the fitted trace position.  It replaces the
+            x path loss of ``lookup_prf`` and the y throughput of
+            `~msaexp.bar_psf`.  ``None`` keeps those.  Not used by fixed slits
+            or the other ``bar_corr_mode`` values.
+
         bar_corr_mode : str
             Internal barshadow correction type
                 - ``flat``: monochromatic `~msaexp.utils.get_prism_bar_correction`
@@ -703,7 +713,9 @@ class SlitGroup:
                   at ``source_ypos`` and the fitted profile width.  The
                   uniform map (``wave`` with ``undo_barshadow=2``, else the
                   pipeline map) still scales the sky model and sets the
-                  ``min_bar`` mask.
+                  ``min_bar`` mask.  With ``stsci_pathloss`` (default
+                  ``"0010"``) the STScI point-source table replaces both the
+                  x path loss and this y throughput.
 
         fix_prism_norm : bool
             Apply prism normalization correction with
@@ -858,6 +870,7 @@ class SlitGroup:
             raise ValueError(msg)
 
         self.lookup_prf = lookup_prf
+        self.stsci_pathloss = stsci_pathloss
 
         # kwargs to meta dictionary
         self.meta = {
@@ -892,6 +905,7 @@ class SlitGroup:
             "with_fs_offset": with_fs_offset,
             "with_sflat_correction": with_sflat_correction,
             "with_extra_dq": with_extra_dq,
+            "stsci_pathloss": stsci_pathloss,
         }
 
         # Comments on meta for header keywords
@@ -913,6 +927,7 @@ class SlitGroup:
             "own_barshadow": "Internal bar shadow correction applied",
             "nod_offset": "Nod offset size, pixels",
             "undo_pathloss": "Remove pipeline pathloss correction",
+            "stsci_pathloss": "STScI PS pathloss table (psf mode)",
             "reference_exposure": "Reference exposure argument",
             "pad_border": "Border padding",
             "position_key": "Method for determining offset groups",
@@ -3651,6 +3666,56 @@ class SlitGroup:
             self.wave[i, :], np.clip(ypos, -0.5, 0.5), sigma=sigma
         )
 
+    def stsci_psf_throughput(self, i):
+        """
+        STScI point-source path loss of exposure ``i``, see
+        `msaexp.stsci_pathloss`
+
+        Parameters
+        ----------
+        i : int
+            Exposure index
+
+        Returns
+        -------
+        path : array-like
+            ``PS(lambda, y, x) / PS(lambda, 0, 0)`` of table
+            ``stsci_pathloss`` on ``self.wave[i, :]``, at ``x = source_xpos``
+            and ``y`` = the fitted trace position in the shutter
+            (`trace_shutter_ypos`; ``source_ypos`` if that cannot be
+            measured).  Ones if the position is not defined.
+        """
+        from .stsci_pathloss import ps_interpolator, relative_throughput
+
+        x = self.slits[i].source_xpos
+        y = self.trace_shutter_ypos(i)
+        if not np.isfinite(y):
+            y = self.slits[i].source_ypos
+
+        if (
+            (x is None)
+            or (y is None)
+            or (not np.isfinite(x))
+            or (not np.isfinite(y))
+        ):
+            msg = f"! stsci_psf_throughput: {self.files[i]} no source position"
+            utils.log_comment(utils.LOGFILE, msg, verbose=True)
+            return np.ones_like(self.wave[i, :])
+
+        interp = ps_interpolator(self.stsci_pathloss)
+        msg = (
+            f" stsci_psf_throughput: {self.files[i]} pathloss "
+            f"{self.stsci_pathloss} x {x:+.3f} y {y:+.3f}: "
+            + " ".join(
+                f"{v:.3f}" for v in relative_throughput(
+                    interp, np.array([1.0, 4.5]), x, y
+                )
+            )
+            + " (1, 4.5 um)"
+        )
+        utils.log_comment(utils.LOGFILE, msg, verbose=VERBOSE_LOG)
+        return relative_throughput(interp, self.wave[i, :], x, y)
+
     def get_flat_diff_arrays(
         self, apply_mask=True, fit=None, with_pathloss=False, float_dtype=float
     ):
@@ -3816,11 +3881,15 @@ class SlitGroup:
                     & (self.meta["bar_corr_mode"] == "psf")
                     & (not self.IS_FIXED_SLIT)
                 ):
-                    # Point-source y throughput in the shutter, see
-                    # `msaexp.bar_psf`
-                    path_i = path_i * self.bar_psf_throughput(
-                        i, sigma=0.0 if fit is None else fit[exp]["sigma"]
-                    )
+                    if self.stsci_pathloss is not None:
+                        # STScI point-source table: x and y losses together
+                        path_i = self.stsci_psf_throughput(i)
+                    else:
+                        # Point-source y throughput in the shutter, see
+                        # `msaexp.bar_psf`
+                        path_i = path_i * self.bar_psf_throughput(
+                            i, sigma=0.0 if fit is None else fit[exp]["sigma"]
+                        )
                     header[f"YPOS{i}"] = (
                         self.slits[i].source_ypos,
                         f"source_ypos of group {exp}",

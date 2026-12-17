@@ -18,7 +18,7 @@ def data_path():
     return os.path.join(os.path.dirname(__file__), "data")
 
 
-def _slit_group(bar_corr_mode, ypos, prf):
+def _slit_group(bar_corr_mode, ypos, prf, stsci_pathloss=None):
     os.chdir(data_path())
     files = sorted(glob.glob("*phot.*1345_933.fits"))
     obj = slit_combine.SlitGroup(
@@ -34,6 +34,7 @@ def _slit_group(bar_corr_mode, ypos, prf):
         trace_with_ypos=False,
         trace_from_yoffset=True,
         lookup_prf=prf,
+        stsci_pathloss=stsci_pathloss,
     )
     for slit in obj.slits:
         slit.source_ypos = ypos
@@ -217,3 +218,87 @@ def test_bar_throughput_against_2d_airy():
         bar_psf.bar_throughput(np.array([lam]), 0.3, sigma=0.3)[0]
         < bar_psf.bar_throughput(np.array([lam]), 0.3, sigma=0.0)[0]
     )
+
+
+def test_psf_mode_default_uses_stsci_pathloss_0010(prf):
+    """
+    By default (``stsci_pathloss="0010"``) the ``psf`` path loss is the STScI
+    point-source table ``PS(lambda, y, x) / PS(lambda, 0, 0)`` at
+    ``source_xpos`` and the fitted trace position, read from the shipped copy
+    of ``jwst_nirspec_pathloss_0010.fits``.
+    """
+    from astropy.io import fits
+    from scipy.interpolate import RegularGridInterpolator
+    from .. import stsci_pathloss
+
+    os.chdir(data_path())
+    files = sorted(glob.glob("*phot.*1345_933.fits"))
+    obj = slit_combine.SlitGroup(
+        files,
+        "bar_psf_default",
+        position_key="y_index",
+        undo_barshadow=2,
+        bar_corr_mode="psf",
+        lookup_prf=prf,
+    )
+    assert obj.meta["stsci_pathloss"] == "0010"
+    for slit in obj.slits:
+        slit.source_ypos = 0.3
+    obj.fit_all_traces(niter=1)
+    tab = obj.get_flat_diff_arrays(fit=obj.fit, with_pathloss=True)
+    wave = np.asarray(tab["wave"])
+    path = np.asarray(tab["pathloss"])
+    expi = np.asarray(tab["exposure_index"])
+    ok = np.isfinite(wave) & np.isfinite(path) & (wave > 1.0) & (wave < 5.0)
+    assert ok.sum() > 100
+
+    # independent evaluation of the table
+    path_file = stsci_pathloss.pathloss_file("0010")
+    with fits.open(path_file) as hdul:
+        d = hdul["PS"].data.astype(float)
+        h = hdul["PS"].header
+    lam = (h["CRVAL3"] + h["CDELT3"] * np.arange(d.shape[0])) * 1.0e6
+    yy = h["CRVAL2"] + h["CDELT2"] * np.arange(d.shape[1])
+    xx = h["CRVAL1"] + h["CDELT1"] * np.arange(d.shape[2])
+    rgi = RegularGridInterpolator((lam, yy, xx), d)
+    for i in np.unique(expi[ok]):
+        sel = ok & (expi == i)
+        x = np.clip(obj.slits[i].source_xpos, -0.5, 0.5)
+        y = np.clip(obj.trace_shutter_ypos(i), -0.5, 0.5)
+        w = np.clip(wave[sel], lam[0], lam[-1])
+        one = np.ones_like(w)
+        expect = rgi(np.c_[w, y * one, x * one]) / rgi(np.c_[w, 0 * one, 0 * one])
+        assert np.allclose(path[sel], expect, rtol=1.0e-6)
+
+    # differs from the msaexp lookup x loss times the bar_psf y throughput
+    old = _slit_group("psf", 0.3, prf, stsci_pathloss=None)
+    old.fit_all_traces(niter=1)
+    tab_old = old.get_flat_diff_arrays(fit=old.fit, with_pathloss=True)
+    path_old = np.asarray(tab_old["pathloss"])
+    assert np.nanmax(np.abs(path[ok] / path_old[ok] - 1)) > 0.005
+
+
+def test_stsci_relative_throughput_center_and_corner():
+    """
+    ``relative_throughput`` is 1 at the center and matches the 0010 cube
+    ratio at a grid node (y = x = 0.3 is node 24 of 31)
+    """
+    from astropy.io import fits
+    from .. import stsci_pathloss
+
+    interp = stsci_pathloss.ps_interpolator("0010")
+    wave = np.array([1.0, 3.0, 4.5])
+    assert np.allclose(
+        stsci_pathloss.relative_throughput(interp, wave, 0.0, 0.0), 1.0
+    )
+    d = fits.getdata(stsci_pathloss.pathloss_file("0010"), "PS")
+    h = fits.getheader(stsci_pathloss.pathloss_file("0010"), "PS")
+    k = 10  # wavelength node
+    lam_k = (h["CRVAL3"] + h["CDELT3"] * k) * 1.0e6
+    j = int(round((0.3 - h["CRVAL2"]) / h["CDELT2"]))
+    expect = d[k, j, j] / d[k, 15, 15]
+    got = stsci_pathloss.relative_throughput(interp, [lam_k], 0.3, 0.3)[0]
+    assert np.isclose(got, expect, rtol=1.0e-6)
+    assert np.isnan(
+        stsci_pathloss.relative_throughput(interp, [np.nan], 0.3, 0.3)
+    ).sum() == 0
