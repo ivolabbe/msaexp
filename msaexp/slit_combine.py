@@ -4372,6 +4372,30 @@ class SlitGroup:
         return fig
 
 
+def input_pixel_dispersion(grating, wave):
+    """
+    Width of one detector pixel along the dispersion axis, ``DLDS`` of the
+    ``jwst_nirspec_{grating}_disp.fits`` file in ``msaexp/data``, at ``wave``
+    (microns).  Used for ``pixfrac_input`` in `~msaexp.slit_combine.pseudo_drizzle`.
+    """
+    import astropy.table
+
+    disp = astropy.table.Table.read(
+        os.path.join(
+            msautils.module_data_path(),
+            f"jwst_nirspec_{grating.lower()}_disp.fits",
+        )
+    )
+    return np.interp(wave, disp["WAVELENGTH"], disp["DLDS"])
+
+
+def _with_input_dx(dkws, grating, xbin):
+    """Add ``input_dx`` for ``pixfrac_input`` drizzling along the wavelength axis"""
+    if dkws.get("pixfrac_input") is None or "input_dx" in dkws:
+        return dkws
+    return dict(dkws, input_dx=input_pixel_dispersion(grating, xbin))
+
+
 def pseudo_drizzle(
     xpix,
     ypix,
@@ -4384,6 +4408,9 @@ def pseudo_drizzle(
     oversample=4,
     pixfrac=1,
     sample_axes="y",
+    pixfrac_input=None,
+    input_dx=None,
+    input_dy=1.0,
 ):
     """
     2D histogram analogous to drizzle.  Oversamples along cross-dispersion axis
@@ -4420,6 +4447,18 @@ def pseudo_drizzle(
 
     sample_axes : str, 'x','y','xy'
         Axes to sample
+    pixfrac_input : float, optional
+        Drop size as a fraction of the *input* pixel, the standard drizzle
+        definition.  If given, it replaces ``pixfrac`` (which is in units of
+        half output bins): on each sampled axis every input pixel is spread
+        uniformly over ``pixfrac_input`` input pixels.
+    input_dx : array-like, optional
+        Input pixel width along ``x`` in the units of ``xbin`` (e.g., the
+        dispersion in microns per pixel), at each ``xbin`` edge.  Used with
+        ``pixfrac_input``; default: the output bin width.
+    input_dy : float or array-like, optional
+        Input pixel width along ``y`` in the units of ``ybin`` (default 1, for
+        ``ybin`` in detector pixels).  Used with ``pixfrac_input``.
 
     Returns
     -------
@@ -4447,10 +4486,19 @@ def pseudo_drizzle(
     else:
         num, vnum, den, ntot = arrays
 
-    samples = msautils.pixfrac_steps(oversample, pixfrac)
-
     gx = np.gradient(xbin)
     gy = np.gradient(ybin)
+
+    if pixfrac_input is not None:
+        # pixfrac_steps(oversample, 1) spans a box two units wide, so half
+        # the drop width in xbin / ybin units scales it to pixfrac_input
+        # input pixels
+        unit = msautils.pixfrac_steps(oversample, 1.0)
+        gx = 0.5 * pixfrac_input * (gx if input_dx is None else np.asarray(input_dx))
+        gy = 0.5 * pixfrac_input * np.asarray(input_dy) * np.ones_like(gy)
+        samples = unit
+    else:
+        samples = msautils.pixfrac_steps(oversample, pixfrac)
 
     if "x" in sample_axes:
         xsamples = samples
@@ -4833,7 +4881,7 @@ DRIZZLE_KWS = dict(
     with_pathloss=True,
     wave_sample=1.05,
     ny=13,
-    dkws=dict(oversample=16, pixfrac=0.8),
+    dkws=dict(oversample=16, pixfrac=0.8, pixfrac_input=0.75, sample_axes="xy"),
 )
 
 
@@ -5039,7 +5087,7 @@ def drizzle_grating_group(
     grating_limits=msautils.GRATING_LIMITS,
     pixtab_with_mask=True,
     ny=13,
-    dkws=dict(oversample=16, pixfrac=0.8, sample_axes="y"),
+    dkws=dict(oversample=16, pixfrac=0.8, pixfrac_input=0.75, sample_axes="xy"),
     y_range=[-3, 3],
     **kwargs,
 ):
@@ -5117,6 +5165,7 @@ def drizzle_grating_group(
     xbin = msautils.array_to_bin_edges(wave_bin)
 
     ybin = np.arange(-ny, ny + step * 1.01, step) - 0.5
+    dkws = _with_input_dx(dkws, obj.grating, xbin)
 
     arrays = None
     barrays = None
@@ -5273,7 +5322,7 @@ def extract_from_pixtab(
     grating="PRISM",
     wave_sample=1.05,
     ny=13,
-    dkws=dict(oversample=16, pixfrac=0.8, sample_axes="y"),
+    dkws=dict(oversample=16, pixfrac=0.8, pixfrac_input=0.75, sample_axes="xy"),
     y_range=[-3, 3],
     weight_type="ivm",
     grating_limits=msautils.GRATING_LIMITS,
@@ -5344,6 +5393,7 @@ def extract_from_pixtab(
     xbin = msautils.array_to_bin_edges(wave_bin)
 
     ybin = np.arange(-ny, ny + step * 1.01, step) - 0.5
+    dkws = _with_input_dx(dkws, grating, xbin)
 
     arrays = None
     barrays = None
