@@ -4396,6 +4396,17 @@ def _with_input_dx(dkws, grating, xbin):
     return dict(dkws, input_dx=input_pixel_dispersion(grating, xbin))
 
 
+def _oned_kws(dkws, grating, wave_grid):
+    """``pixfrac_input`` keywords of `~msaexp.slit_combine.pixel_table_to_1d` from the drizzle ``dkws``"""
+    if dkws.get("pixfrac_input") is None:
+        return {}
+    return dict(
+        pixfrac_input=dkws["pixfrac_input"],
+        input_dx=input_pixel_dispersion(grating, wave_grid),
+        oversample=dkws.get("oversample", 16),
+    )
+
+
 def pseudo_drizzle(
     xpix,
     ypix,
@@ -4563,7 +4574,15 @@ def pseudo_drizzle(
     return (num, vnum, den, ntot)
 
 
-def pixel_table_to_1d(pixtab, wave_grid, weight=None, y_range=[-3, 3]):
+def pixel_table_to_1d(
+    pixtab,
+    wave_grid,
+    weight=None,
+    y_range=[-3, 3],
+    pixfrac_input=None,
+    input_dx=None,
+    oversample=16,
+):
     """
     Optimal extraction from full pixel table
 
@@ -4583,14 +4602,26 @@ def pixel_table_to_1d(pixtab, wave_grid, weight=None, y_range=[-3, 3]):
     y_range : (float, float)
         Pixel range to extract with respect to the center of the slitlet
 
+    pixfrac_input : float, optional
+        If given, each pixel is spread uniformly over ``pixfrac_input`` input
+        pixels along the wavelength axis (``oversample`` sub-samples), as in
+        `~msaexp.slit_combine.pseudo_drizzle`, instead of falling whole into
+        the bin of its centre.  Flux sums take the fraction ``f`` of a pixel
+        in a bin, variance sums ``f**2`` (covariance between bins ignored).
+
+    input_dx : array-like, optional
+        Input pixel width in microns on ``wave_grid`` (dispersion), for
+        ``pixfrac_input``.  Default: the output bin width.
+
+    oversample : int
+        Sub-samples per pixel for ``pixfrac_input``.
+
     Returns
     -------
     tab : `~astropy.table.Table`
         1D extraction data
 
     """
-    from scipy.stats import binned_statistic
-
     wave_bins = msautils.array_to_bin_edges(wave_grid)
 
     if weight is None:
@@ -4609,110 +4640,62 @@ def pixel_table_to_1d(pixtab, wave_grid, weight=None, y_range=[-3, 3]):
         pixtab["yslit"] <= y_range[1]
     )
 
-    res = binned_statistic(
-        pixtab["wave"][mask_dy],
-        (pixtab["profile"])[mask_dy],
-        statistic="sum",
-        bins=(wave_bins),
-    )
-    prof_sum = res.statistic
+    # (pixel, bin, fraction) triplets: one per pixel without pixfrac_input
+    xw = np.asarray(pixtab["wave"][mask_dy], float)
+    nb = len(wave_grid)
+    if pixfrac_input is None:
+        pix_idx = np.arange(xw.size)
+        bin_idx = np.digitize(xw, wave_bins) - 1
+        frac = np.ones(xw.size)
+    else:
+        dx_grid = np.gradient(wave_bins)[:-1] if input_dx is None else input_dx
+        dx = np.interp(xw, wave_grid, dx_grid)
+        unit = msautils.pixfrac_steps(oversample, 1.0)
+        bins_k = np.concatenate(
+            [np.digitize(xw + u * 0.5 * pixfrac_input * dx, wave_bins) for u in unit]
+        )
+        pixels_k = np.tile(np.arange(xw.size), len(unit))
+        key, cnt = np.unique(pixels_k * (nb + 2) + bins_k, return_counts=True)
+        pix_idx = key // (nb + 2)
+        bin_idx = key % (nb + 2) - 1
+        frac = cnt / len(unit)
 
-    res = binned_statistic(
-        pixtab["wave"][mask_dy],
-        (pixtab["sci"] / pixtab["pathloss"])[mask_dy],
-        statistic="sum",
-        bins=(wave_bins),
-    )
-    sci_sum = res.statistic
+    valid = (bin_idx >= 0) & (bin_idx < nb)
+    pix_idx, bin_idx, frac = pix_idx[valid], bin_idx[valid], frac[valid]
 
-    res = binned_statistic(
-        pixtab["wave"][mask_dy],
-        (pixtab["var_total"] / pixtab["pathloss"] ** 2)[mask_dy],
-        statistic="sum",
-        bins=(wave_bins),
-    )
-    var_sum = res.statistic
+    def binsum(values, power=1):
+        """Sum of ``values[mask_dy]`` x fraction**power per output bin"""
+        v = np.asarray(values, float)[mask_dy][pix_idx] * frac**power
+        return np.bincount(bin_idx, weights=v, minlength=nb)
 
-    res = binned_statistic(
-        pixtab["wave"][mask_dy],
-        (pixtab["sci"] * weight * pixtab["profile"])[mask_dy],
-        statistic="sum",
-        bins=(wave_bins),
-    )
-    opt_num = res.statistic
+    prof_sum = binsum(pixtab["profile"])
+    sci_sum = binsum(pixtab["sci"] / pixtab["pathloss"])
+    var_sum = binsum(pixtab["var_total"] / pixtab["pathloss"] ** 2, power=2)
+    opt_num = binsum(pixtab["sci"] * weight * pixtab["profile"])
 
     if "normalization" in pixtab.colnames:
-        res = binned_statistic(
-            pixtab["wave"][mask_dy],
-            (
-                pixtab["sci"]
-                / pixtab["normalization"]
-                * weight
-                * pixtab["profile"]
-            )[mask_dy],
-            statistic="sum",
-            bins=(wave_bins),
+        opt_nonorm = binsum(
+            pixtab["sci"] / pixtab["normalization"] * weight * pixtab["profile"]
         )
-        opt_nonorm = res.statistic
     else:
         opt_nonorm = None
 
-    res = binned_statistic(
-        pixtab["wave"][mask_dy],
-        (pixtab["sci"] / pixtab["pathloss"] * weight * pixtab["profile"])[
-            mask_dy
-        ],
-        statistic="sum",
-        bins=(wave_bins),
+    opt_path_num = binsum(
+        pixtab["sci"] / pixtab["pathloss"] * weight * pixtab["profile"]
     )
-    opt_path_num = res.statistic
-
-    res = binned_statistic(
-        pixtab["wave"][mask_dy],
-        (pixtab["sky"] / pixtab["pathloss"] * weight * pixtab["profile"] ** 2)[
-            mask_dy
-        ],
-        statistic="sum",
-        bins=(wave_bins),
+    opt_sky_num = binsum(
+        pixtab["sky"] / pixtab["pathloss"] * weight * pixtab["profile"] ** 2
     )
-    opt_sky_num = res.statistic
-
-    res = binned_statistic(
-        pixtab["wave"][mask_dy],
-        (weight * pixtab["profile"])[mask_dy],
-        statistic="sum",
-        bins=(wave_bins),
+    opt_sky_den = binsum(weight * pixtab["profile"])
+    opt_var_num = binsum(
+        pixtab["var_total"]
+        / pixtab["pathloss"] ** 2
+        * weight**2
+        * pixtab["profile"] ** 2,
+        power=2,
     )
-    opt_sky_den = res.statistic
-
-    res = binned_statistic(
-        pixtab["wave"][mask_dy],
-        (
-            pixtab["var_total"]
-            / pixtab["pathloss"] ** 2
-            * weight**2
-            * pixtab["profile"] ** 2
-        )[mask_dy],
-        statistic="sum",
-        bins=(wave_bins),
-    )
-    opt_var_num = res.statistic
-
-    res = binned_statistic(
-        pixtab["wave"][mask_dy],
-        (pixtab["var_total"] ** 0)[mask_dy],
-        statistic="sum",
-        bins=(wave_bins),
-    )
-    count = res.statistic
-
-    res = binned_statistic(
-        pixtab["wave"][mask_dy],
-        (1.0 * weight * pixtab["profile"] ** 2)[mask_dy],
-        statistic="sum",
-        bins=(wave_bins),
-    )
-    opt_den = res.statistic
+    count = binsum(pixtab["var_total"] ** 0)
+    opt_den = binsum(1.0 * weight * pixtab["profile"] ** 2)
 
     tab = utils.GTable()
     tab.meta["ymin1d"] = y_range[0], "Start of 1D extraction"
@@ -5297,7 +5280,13 @@ def drizzle_grating_group(
         )
 
         # 1D extraction
-        oned = pixel_table_to_1d(pixtab, wave_bin, weight=wht, y_range=y_range)
+        oned = pixel_table_to_1d(
+            pixtab,
+            wave_bin,
+            weight=wht,
+            y_range=y_range,
+            **_oned_kws(dkws, obj.grating, wave_bin),
+        )
     else:
         oned = None
         pixtab = None
@@ -5464,7 +5453,13 @@ def extract_from_pixtab(
     )
 
     # 1D extraction
-    oned = pixel_table_to_1d(pixtab, wave_bin, weight=wht, y_range=y_range)
+    oned = pixel_table_to_1d(
+        pixtab,
+        wave_bin,
+        weight=wht,
+        y_range=y_range,
+        **_oned_kws(dkws, grating, wave_bin),
+    )
 
     return (
         wave_bin,
